@@ -13,6 +13,7 @@
 - **Filtered search**: `vibekit/filterset.FilterSet` bitset pushdown (`SearchFilterSetInto`, `SearchFilterSetWithOptionsInto`) with zero-allocation caller-owned `SearchScratch`.
 - **Persistence**: streaming index format (`Save`/`LoadFromFile`/`VerifyFile`/`ReadFrom`, optional LZ4 compression via `github.com/pierrec/lz4/v4`) and 64 KiB-aligned read-only mmap sealed v2 container (`VHNSW002`, `SealV2`/`OpenSealedV2`).
 - **Parallel build**: `ParallelBuilder` / `InsertBatchParallel` using `vibekit/cores.Count` for bounded worker fan-out.
+- **Distributed scatter-gather**: `DistributedIndex` coordinates `ShardSearcher` / `ShardMutator` / `ShardExactScorer` shards with Jump Consistent Hashing (`RoutingConsistentHash` via `internal/idxutil.SplitMix64`) or range partitioning (`RoutingRange`), adaptive `ShardOverfetchK`, K-way min-heap merge, generation-stamped cross-shard deduplication, optional pre-started worker pool with caller-helps backpressure, degraded partial-shard mode (`AllowPartialShards`), and 2-phase exact `float32` reranking (`0 B/op`, `0 allocs/op` on warm `DistributedScratch`).
 
 ### `colbert` — Multi-Vector Late-Interaction MaxSim
 

@@ -20,6 +20,13 @@ Shared value types and sentinel errors re-exported/used across `hnsw`, `colbert`
 - `NewSearchScratch(dim int, quant Quantization, initNodes int) *SearchScratch`
 - `FilterSearchOptions`, `ParallelBuilder`, `SaveOptions`, `Stats`
 
+### Distributed Scatter-Gather Index
+- `NewDistributedIndex(cfg DistributedConfig, shards []ShardSearcher) (*DistributedIndex, error)` — coordinates consistent-hash (`RoutingConsistentHash`, Jump Consistent Hashing) or range-partitioned (`RoutingRange`) scatter-gather search across local or remote shards with optional pre-started worker pool (`ParallelWorkers`), cross-shard deduplication, degraded partial-shard availability (`AllowPartialShards`, `PartialResult`), and 2-phase exact `float32` reranking (`TwoPhaseRerank`, `RerankFactor`).
+- `ShardSearcher`, `ShardMutator`, `ShardExactScorer`, `LocalShardAdapter`, `NewLocalShardAdapter`
+- `DistributedScratch`, `NewDistributedScratch`, `NewDistributedScratchFor`, `(*DistributedScratch).LastMeta`
+- `ShardOverfetchK(globalK, numShards int) int`
+- `ShardError`, `PartialResult`, `ErrNoShards`, `ErrAllShardsFail`, `ErrReadOnlyShard`
+
 ### Persistence & Sealed v2
 - `LoadFromFile(path string) (*Index, error)`, `VerifyFile(path string) error`, `ReadFrom(r io.Reader) (*Index, error)`
 - `SealV2(path string, idx *Index, opts ...SealV2Option) error` — magic `VHNSW002`.

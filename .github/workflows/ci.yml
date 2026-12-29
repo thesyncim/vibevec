@@ -35,7 +35,7 @@ jobs:
       - name: test -race GOEXPERIMENT=simd (hnsw)
         env:
           GOEXPERIMENT: simd
-        run: go test -race -count=1 -timeout=45m -skip='^(TestRecallAt10_1024D|TestParallelBuildRecallMatchesSerial|TestParallelBuildRecallClusterContiguousOrder)$' ./hnsw
+        run: go test -race -count=1 -timeout=45m -skip='^(TestRecallAt10_1024D|TestParallelBuildRecallMatchesSerial|TestParallelBuildRecallClusterContiguousOrder|TestDistributed8Shards10K1024DRecall)$' ./hnsw
 
   fuzz-smoke:
     runs-on: ubuntu-latest
@@ -49,6 +49,7 @@ jobs:
         run: |
           go test -run=^$ -fuzz=FuzzOpenSealedV2HNSW -fuzztime=2s ./hnsw
           go test -run=^$ -fuzz=FuzzRaBitQSIMD -fuzztime=2s ./hnsw
+          go test -run=^$ -fuzz=FuzzDistributedRouting -fuzztime=2s ./hnsw
           go test -run=^$ -fuzz=FuzzOpenSealedV2ColBERT -fuzztime=2s ./colbert
           go test -run=^$ -fuzz=FuzzColBERTSIMD -fuzztime=2s ./colbert
           go test -run=^$ -fuzz=FuzzOpenSealedV2SparseVec -fuzztime=2s ./sparsevec

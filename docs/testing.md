@@ -12,7 +12,7 @@ GOEXPERIMENT=simd go test -count=1 ./...
 
 Each public package includes a runnable `example_test.go` exercised automatically by `go test`:
 
-- `hnsw`: `ExampleIndex_Search`
+- `hnsw`: `ExampleIndex_Search`, `ExampleDistributedIndex_Search`
 - `colbert`: `ExampleIndex_Rerank`
 - `sparsevec`: `ExampleSparseIndex_Search`
 - `hybrid`: `ExampleFuseRRFInto`
@@ -24,6 +24,7 @@ Run the CI fuzz smoke suite with:
 ```sh
 go test -run=^$ -fuzz=FuzzOpenSealedV2HNSW -fuzztime=2s ./hnsw
 go test -run=^$ -fuzz=FuzzRaBitQSIMD -fuzztime=2s ./hnsw
+go test -run=^$ -fuzz=FuzzDistributedRouting -fuzztime=2s ./hnsw
 go test -run=^$ -fuzz=FuzzOpenSealedV2ColBERT -fuzztime=2s ./colbert
 go test -run=^$ -fuzz=FuzzColBERTSIMD -fuzztime=2s ./colbert
 go test -run=^$ -fuzz=FuzzOpenSealedV2SparseVec -fuzztime=2s ./sparsevec
@@ -37,7 +38,7 @@ Additional fuzz targets available for longer runs: `FuzzRaBitQEx` and `FuzzIVFRa
 Run key benchmarks with Go 1.27 SIMD enabled:
 
 ```sh
-GOEXPERIMENT=simd go test -run=^$ -bench='BenchmarkDistanceKernels1024D|BenchmarkHNSWSearch1024D_10K_SQ8$|BenchmarkColBERT_Rerank100|BenchmarkSparseDistance_BGEM3|BenchmarkSparseIndex_10k_BGEM3|BenchmarkFusion_3x100|BenchmarkFilteredFusion_RaBitQ_BP128_Sparse' -benchmem -benchtime=500ms ./hnsw ./colbert ./sparsevec ./hybrid
+GOEXPERIMENT=simd go test -run=^$ -bench='BenchmarkDistanceKernels1024D|BenchmarkHNSWSearch1024D_10K_SQ8$|BenchmarkDistributedSearch8Shards|BenchmarkColBERT_Rerank100|BenchmarkSparseDistance_BGEM3|BenchmarkSparseIndex_10k_BGEM3|BenchmarkFusion_3x100|BenchmarkFilteredFusion_RaBitQ_BP128_Sparse' -benchmem -benchtime=500ms ./hnsw ./colbert ./sparsevec ./hybrid
 ```
 
 Measured Apple M4 Max (`darwin/arm64`, Go 1.27, `GOEXPERIMENT=simd`) numbers are recorded in the top-level [README.md](../README.md).

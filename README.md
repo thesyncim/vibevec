@@ -14,7 +14,7 @@ Pure-Go, zero-CGO SIMD vector and hybrid retrieval engine (`hnsw`, `colbert`, `s
 | Package | Purpose |
 | :--- | :--- |
 | [`vibevec`](ordinal.go) | Shared public value types (`Hit`, `OrdinalMeta`, `OrdinalFingerprint`, `OrdinalTable`) and sentinel errors (`ErrInvalidOrdinalMeta`, `ErrOrdinalSpaceMismatch`) with zero `internal/` leaks across exported APIs |
-| [`hnsw`](hnsw/) | Dense HNSW ANN (`MetricCosine`, `MetricL2`, `MetricInnerProduct`), `QuantNone` / `QuantSQ8` / `QuantSQ4`, exact rerank, `RaBitQ` / `RaBitQEx` / `IVFRaBitQ` / `IVFRaBitQEx`, flat `VamanaRaBitQ` (`VVR1`), `filterset.FilterSet` pushdown, LZ4 stream persistence, and `VHNSW002` sealed mmap |
+| [`hnsw`](hnsw/) | Dense HNSW ANN (`MetricCosine`, `MetricL2`, `MetricInnerProduct`), `QuantNone` / `QuantSQ8` / `QuantSQ4`, exact rerank, `DistributedIndex` multi-shard scatter-gather (Jump Consistent Hashing, range partitioning, cross-shard dedup, partial-shard mode, 2-phase F32 rerank), `RaBitQ` / `RaBitQEx` / `IVFRaBitQ` / `IVFRaBitQEx`, flat `VamanaRaBitQ` (`VVR1`), `filterset.FilterSet` pushdown, LZ4 stream persistence, and `VHNSW002` sealed mmap |
 | [`colbert`](colbert/) | Multi-vector late-interaction MaxSim engine (`QuantSQ8`, `Quant2Bit`, `QuantBinary`, `QuantF32`), SIMD MaxSim & token encoding, zero-alloc `RerankInto`, and `VCOLB002` sealed mmap |
 | [`sparsevec`](sparsevec/) | Learned sparse vector engine (`ValueFloat32` / `ValueFloat16`, pgvector 1-based text syntax), Block-Max MaxScore / WAND inverted index (`QuantU16` / `QuantU8`, `BlockSize = 128`), SIMD distance kernels, BP128 persistence, and `VSPV002` sealed mmap |
 | [`hybrid`](hybrid/) | Multi-stage hybrid retrieval engine (`hnsw` + `sparsevec` + `vibetin/tin` + `colbert`), zero-alloc RRF / weighted fusion, cross-sidecar ordinal space alignment, and filtered `IVFRaBitQEx` + `vibetin/pgfts` BP128 + `sparsevec` fusion |
@@ -86,6 +86,9 @@ Measured on **Apple M4 Max** (`darwin/arm64`), **Go 1.27.0**, `GOEXPERIMENT=simd
 | `hnsw`: `HNSWSearch1024D_10K_F32` | 375,819 | 0 | 0 | 2,661 qps, 1.000 recall@10, 4,162 disk B/vec |
 | `hnsw`: `HNSWSearch1024D_10K_SQ8` | 179,216 | 0 | 0 | 5,580 qps, 0.9625 recall@10, 1,083 disk B/vec |
 | `hnsw`: `HNSWSearch1024D_10K_SQ8Rerank` | 144,269 | 0 | 0 | 6,931 qps, 1.000 recall@10, 5,202 disk B/vec |
+| `hnsw`: `DistributedSearch8Shards/SQ4_Seq` | 1,520,422 | 0 | 0 | 8-shard 10K 1024D, 0.9792 recall@10 |
+| `hnsw`: `DistributedSearch8Shards/SQ4_Parallel8` | 745,667 | 0 | 0 | 8-shard 10K 1024D, 0.9792 recall@10 |
+| `hnsw`: `DistributedSearch8Shards/SQ4_F32_TwoPhase_Parallel8` | 754,290 | 0 | 0 | 8-shard 10K 1024D, 1.000 recall@10 |
 | `colbert`: `Rerank100/Dim128_sq8` | 11,243,284 | 0 | 0 | 0.9875 recall@10, 17,419 disk B/doc |
 | `colbert`: `Rerank100/Dim128_2bit` | 3,531,551 | 0 | 0 | 0.9500 recall@10, 5,131 disk B/doc |
 | `colbert`: `Rerank100/Dim128_binary` | 1,517,710 | 0 | 0 | 0.8875 recall@10, 2,571 disk B/doc |

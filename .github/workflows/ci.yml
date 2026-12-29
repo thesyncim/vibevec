@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test-simd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go vet
+        run: go vet ./...
+      - name: test GOEXPERIMENT=simd (full suite)
+        env:
+          GOEXPERIMENT: simd
+        run: go test -count=1 -timeout=20m ./...
+
+  test-race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: test -race (colbert, sparsevec, hybrid, internal)
+        run: go test -race -count=1 -timeout=20m ./colbert ./sparsevec ./hybrid ./internal/...
+      - name: test -race GOEXPERIMENT=simd (hnsw)
+        env:
+          GOEXPERIMENT: simd
+        run: go test -race -count=1 -timeout=45m -skip='^(TestRecallAt10_1024D|TestParallelBuildRecallMatchesSerial|TestParallelBuildRecallClusterContiguousOrder)$' ./hnsw
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: fuzz smoke
+        run: |
+          go test -run=^$ -fuzz=FuzzOpenSealedV2HNSW -fuzztime=2s ./hnsw
+          go test -run=^$ -fuzz=FuzzRaBitQSIMD -fuzztime=2s ./hnsw
+          go test -run=^$ -fuzz=FuzzOpenSealedV2ColBERT -fuzztime=2s ./colbert
+          go test -run=^$ -fuzz=FuzzColBERTSIMD -fuzztime=2s ./colbert
+          go test -run=^$ -fuzz=FuzzOpenSealedV2SparseVec -fuzztime=2s ./sparsevec
+          go test -run=^$ -fuzz=FuzzFilteredFusion -fuzztime=2s ./hybrid
+
+  cross-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Cross-compile matrix
+        run: |
+          GOOS=linux GOARCH=amd64 GOEXPERIMENT=simd go build ./...
+          GOOS=linux GOARCH=arm64 go build ./...
+          GOOS=linux GOARCH=386 go build ./...
+          GOOS=windows GOARCH=386 go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...

@@ -1,0 +1,11 @@
+# Binaries and test artifacts
+*.test
+*.out
+*.prof
+*.pprof
+coverage.txt
+
+# OS / editor files
+.DS_Store
+.idea/
+.vscode/

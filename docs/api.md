@@ -1,0 +1,88 @@
+# API Reference
+
+This document summarizes the primary exported APIs across `github.com/thesyncim/vibevec`. Run `go doc` on any package for complete method signatures and doc comments.
+
+## `hnsw`
+
+### Core Index
+- `New(cfg Config) (*Index, error)` — creates an HNSW index with `Dim`, `Metric` (`MetricCosine`, `MetricL2`, `MetricInnerProduct`), `Quantization` (`QuantNone`, `QuantSQ8`, `QuantSQ4`), `KeepFloat32`, `RerankFactor`, and `M`.
+- `(*Index).Insert(docID uint64, vec []float32) error`
+- `(*Index).InsertBatch(docIDs []uint64, vectors [][]float32) error`
+- `(*Index).InsertBatchParallel(docIDs []uint64, vectors [][]float32, workers int) error`
+- `(*Index).Search(query []float32, k, ef int) ([]SearchResult, error)`
+- `NewSearchScratch(dim int, quant Quantization, initNodes int) *SearchScratch`
+- `FilterSearchOptions`, `ParallelBuilder`, `SaveOptions`, `Stats`
+
+### Persistence & Sealed v2
+- `LoadFromFile(path string) (*Index, error)`, `VerifyFile(path string) error`, `ReadFrom(r io.Reader) (*Index, error)`
+- `SealV2(path string, idx *Index, opts ...SealV2Option) error` — magic `VHNSW002`.
+- `OpenSealedV2(path string, opts ...OpenV2Option) (*SealedIndexV2, error)`
+- Seal options: `WithSealGeneration`, `WithSealTierACount`.
+- Open options: `WithVerifyFullSHA256`, `WithPrewarm`, `WithMlock`, `WithExpectedGeneration`, `WithExpectedOrdinalFingerprint`.
+
+### Quantization, RaBitQ & Vamana
+- `QuantizeSQ8Uint8`, `QuantizeSQ4`, `DecompressSQ4`
+- `NewRaBitQStore`, `UnmarshalRaBitQ`, `RaBitQStore`, `RaBitQQuery`, `RaBitQScratch`
+- `NewRaBitQExStore`, `UnmarshalRaBitQEx`, `RaBitQExStore`, `RaBitQExQuery`, `RaBitQExScratch`
+- `BuildIVFRaBitQ`, `UnmarshalIVFRaBitQ`, `IVFRaBitQ`, `IVFRaBitQScratch`
+- `BuildIVFRaBitQEx`, `UnmarshalIVFRaBitQEx`, `LoadIVFRaBitQExFromFile`, `IVFRaBitQEx`, `IVFRaBitQExScratch`
+- `BuildVamanaRaBitQ`, `OpenVamanaRaBitQZeroCopy`, `UnmarshalVamanaRaBitQ`, `VamanaRaBitQ`, `VamanaRaBitQConfig`, `VamanaRaBitQScratch`
+- `FilteredSearchMode`, `FilteredSearchOptions`, `FilteredSearchStats`, `FilteredVVRScratch`, `CountBitset`
+
+## `colbert`
+
+### Core Index
+- `New(cfg Config) (*Index, error)` — `Dim`, `Quantization` (`QuantSQ8`, `Quant2Bit`, `QuantBinary`, `QuantF32`), `AsymmetricQuery`, `InitialDocs`, `InitialTokens`.
+- `(*Index).Insert(docID uint64, tokens []float32) error`
+- `(*Index).ScoreDoc(queryTokens []float32, docID uint64, scratch *SearchScratch) (score float32, ok bool, err error)`
+- `(*Index).Rerank(queryTokens []float32, candidateDocIDs []uint64, k int) ([]Hit, error)`
+- `(*Index).RerankInto(queryTokens []float32, candidateDocIDs []uint64, k int, scratch *SearchScratch) ([]Hit, error)`
+- `NewSearchScratch() *SearchScratch`
+- `QuantizeTokenSQ8`, `QuantizeTokensSQ8Into`, `QuantizeToken2Bit`, `QuantizeTokenBinary`
+- `SQ8Meta`, `Q2Meta`, `Hit`, `Stats`
+
+### Persistence & Sealed v2
+- `Open(path string) (*Index, error)`, `Verify(path string) error`, `ReadFrom(r io.Reader) (*Index, error)`
+- `SealV2(path string, idx *Index, opts ...SealV2Option) error` — magic `VCOLB002`.
+- `OpenSealedV2(path string, opts ...OpenV2Option) (*SealedIndexV2, error)`
+- Seal/Open options mirror `hnsw` (`WithSealGeneration`, `WithSealTierACount`, `WithVerifyFullSHA256`, `WithPrewarm`, `WithMlock`, `WithExpectedGeneration`, `WithExpectedOrdinalFingerprint`).
+
+## `sparsevec`
+
+### Types & Codec
+- `SparseVec`, `SparseVecView`, `ValueEncoding` (`ValueFloat32`, `ValueFloat16`), `Quantization` (`QuantU16`, `QuantU8`), `SearchOptions`, `Hit`, `Stats`
+- `DefaultBGEM3Dim` (`250002`), `MaxDim` (`1_000_000_000`), `BlockSize` (`128`)
+- `ParseInto`, `ParseBytesInto`, `FormatAppend`, `FormatViewAppend`, `EncodeAppend`, `DecodeView`
+- `Float32ToFloat16`, `Float16ToFloat32`
+
+### Index & Persistence
+- `NewIndex(cfg Config) (*SparseIndex, error)`
+- `(*SparseIndex).Insert(docID uint64, vec SparseVec) error`
+- `(*SparseIndex).Search(query SparseVec, k int) ([]Hit, error)`
+- `NewSearchScratch() *SearchScratch`
+- `Open(path string) (*SparseIndex, error)`, `Verify(path string) error`, `ReadFrom(r io.Reader) (*SparseIndex, error)`
+- `SealV2(path string, idx *SparseIndex, opts ...SealV2Option) error` — magic `VSPV002\x00`.
+- `OpenSealedV2(path string, opts ...OpenV2Option) (*SealedIndexV2, error)`
+
+## `hybrid`
+
+### Fusion
+- `Hit`, `ScoreNorm`, `DefaultRRFK` (`60.0`)
+- `NewFuseScratch() *FuseScratch`
+- `FuseRRFInto(lists [][]Hit, kRRF float32, topK int, scratch *FuseScratch) []Hit`
+- `FuseWeightedRRFInto(lists [][]Hit, weights []float32, kRRF float32, topK int, scratch *FuseScratch) []Hit`
+- `FuseWeightedInto(lists [][]Hit, weights []float32, norm ScoreNorm, topK int, scratch *FuseScratch) []Hit`
+
+### Multi-Stage Engine
+- Interfaces: `DenseSearcher`, `SparseSearcher`, `TextSearcher` (satisfied by `*vibetin/tin.Index` and `*vibetin/tin.Layered`), `ColBERTReranker`
+- `NewEngine(dense, sparse, text, col) Engine`, `FusionMode`, `Query`, `NewSearchScratch() *SearchScratch`, `ErrInvalidTopK`
+- `NewSealedColBERTAdapter(idx *colbert.SealedIndexV2) *SealedColBERTAdapter`
+- `BuildOrdinalSpace(...)`, `OrdinalSpace`, `ErrOrdinalSpaceMismatch`
+
+### Filtered RaBitQ + BP128 Fusion
+- `DocFilter`, `FilteredFusionEngine`, `FilteredFusionQuery`, `FilteredFusionScratch`
+- `NewFilteredFusionScratch`, `AcquireFilteredFusionScratch`, `ReleaseFilteredFusionScratch`
+
+## API Boundary Notes
+
+`OrdinalFingerprint` (accepted by `WithExpectedOrdinalFingerprint`) and `RoaringView` (field `DocFilter.Roaring`) live in `internal/sealedfile`. External callers can pass fingerprints returned by `SealedIndexV2.OrdinalFingerprint()` directly to `WithExpectedOrdinalFingerprint`. Downstream callers that need to construct `DocFilter.Roaring` outside this module will want a public wrapper or exported alias in a future minor release.

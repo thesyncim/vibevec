@@ -7,12 +7,12 @@ import (
 
 func TestHitOrders(t *testing.T) {
 	nan := float32(math.NaN())
-	finite := Hit{10, 0}
-	unordered := Hit{1, nan}
+	finite := Hit{DocID: 10, Score: 0}
+	unordered := Hit{DocID: 1, Score: nan}
 	if FloatOrder.Better(finite, unordered) || FloatOrder.Better(unordered, finite) {
 		t.Fatal("unordered scores must compare false in either direction")
 	}
-	input := []Hit{{6, nan}, {3, -1}, {2, -1}, {9, 7}, unordered, {4, float32(math.Inf(-1))}, {5, float32(math.Inf(1))}}
+	input := []Hit{{DocID: 6, Score: nan}, {DocID: 3, Score: -1}, {DocID: 2, Score: -1}, {DocID: 9, Score: 7}, unordered, {DocID: 4, Score: float32(math.Inf(-1))}, {DocID: 5, Score: float32(math.Inf(1))}}
 	want := []uint64{5, 9, 2, 3, 4, 1, 6}
 	for k := 1; k <= len(input); k++ {
 		heap := make([]Hit, 0, k)
@@ -41,9 +41,9 @@ func TestHitHeapZeroAlloc(t *testing.T) {
 		if got := testing.AllocsPerRun(1000, func() {
 			heap := buf[:0]
 			for i := range buf {
-				heap = order.Push(heap, Hit{uint64(i), float32(i)})
+				heap = order.Push(heap, Hit{DocID: uint64(i), Score: float32(i)})
 			}
-			order.ReplaceRoot(heap, Hit{42, 42})
+			order.ReplaceRoot(heap, Hit{DocID: 42, Score: 42})
 			out := order.DrainInto(dst[:0], heap)
 			if &out[0] != &dst[0] || out[0].DocID != 42 || out[len(out)-1].DocID != 1 {
 				t.Fatal("unexpected output or storage")

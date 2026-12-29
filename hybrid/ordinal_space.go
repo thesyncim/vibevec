@@ -8,17 +8,17 @@ import (
 	"sync"
 
 	"github.com/thesyncim/vibetin/tin"
+	"github.com/thesyncim/vibevec"
 	"github.com/thesyncim/vibevec/colbert"
 	"github.com/thesyncim/vibevec/hnsw"
 	"github.com/thesyncim/vibevec/internal/idxutil"
-	"github.com/thesyncim/vibevec/internal/sealedfile"
 	"github.com/thesyncim/vibevec/sparsevec"
 )
 
 // ErrOrdinalSpaceMismatch reports that attached retrieval sidecars disagree on
 // dense ordinal assignment, generation, or tombstone liveness, so FilterSet
 // bitset pushdown cannot safely run across them.
-var ErrOrdinalSpaceMismatch = sealedfile.ErrOrdinalSpaceMismatch
+var ErrOrdinalSpaceMismatch = vibevec.ErrOrdinalSpaceMismatch
 
 // OrdinalSpace is the single canonical external-DocID <-> dense-uint32-ordinal
 // mapping shared by all sidecars attached to a hybrid.Engine or corpus.Snapshot.
@@ -110,7 +110,7 @@ type vecViewSource struct {
 	hasGen   bool
 	gen      uint64
 	hasFP    bool
-	fp       sealedfile.OrdinalFingerprint
+	fp       vibevec.OrdinalFingerprint
 	fpCount  uint32
 }
 
@@ -127,7 +127,7 @@ func (s *OrdinalSpace) build() {
 	}()
 
 	var sources []vecViewSource
-	addSealedMeta := func(src *vecViewSource, meta sealedfile.OrdinalMeta, fp sealedfile.OrdinalFingerprint) {
+	addSealedMeta := func(src *vecViewSource, meta vibevec.OrdinalMeta, fp vibevec.OrdinalFingerprint) {
 		src.hasGen = true
 		src.gen = meta.Generation
 		src.hasFP = true

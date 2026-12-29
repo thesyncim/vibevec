@@ -885,7 +885,7 @@ func TestSealedV2MemlifeAndCloseIdempotent(t *testing.T) {
 // openSealedV2FromRegion validates a VSPV002 container backed by region.
 func openSealedV2FromRegion(region *sealedfile.MmapRegion, opts ...OpenV2Option) (*SealedIndexV2, error) {
 	oc := openConfig(opts)
-	container, err := sealedfile.OpenSealedV2Region(region, VSPV002Magic, oc.SealedOpenOptions)
+	container, err := sealedfile.OpenSealedV2Region(region, VSPV002Magic, oc.openOpts)
 	if err != nil {
 		return nil, sealed.MapStoreIOErr(err, ErrBadMagic, ErrBadVersion, ErrChecksumMismatch, ErrCorruptFile)
 	}

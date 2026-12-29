@@ -1,7 +1,7 @@
 // Package hybrid implements zero-allocation multi-representation hybrid
-// retrieval and rank/score fusion composing VibeDB's Dense HNSW (internal/hnsw),
-// Sparse WAND (internal/sparsevec), BM25 full-text TIN (internal/tin), and
-// ColBERT MaxSim late-interaction reranking (internal/colbert).
+// retrieval and rank/score fusion composing Dense HNSW (hnsw), Sparse WAND
+// (sparsevec), BM25 full-text TIN (vibetin/tin), and ColBERT MaxSim
+// late-interaction reranking (colbert).
 //
 // All warm fusion (FuseRRFInto, FuseWeightedRRFInto, FuseWeightedInto) and
 // end-to-end SearchInto paths execute with 0 B/op, 0 allocs/op via reusable
@@ -11,12 +11,13 @@ package hybrid
 import (
 	"math"
 
+	"github.com/thesyncim/vibevec"
 	"github.com/thesyncim/vibevec/internal/idxutil"
 )
 
 // Hit is one ranked document with its similarity/fused score, ordered
 // descending by Score (ties broken by ascending DocID).
-type Hit = idxutil.Hit
+type Hit = vibevec.Hit
 
 // ScoreNorm selects per-list score normalization applied by FuseWeightedInto.
 type ScoreNorm uint8

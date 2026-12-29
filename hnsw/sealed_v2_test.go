@@ -867,7 +867,7 @@ func TestSealedV2MemlifeAndCloseIdempotent(t *testing.T) {
 // MmapRegion (used by fuzz and guard-page tests). Closes region on error.
 func openSealedV2FromRegion(region *sealedfile.MmapRegion, opts ...OpenV2Option) (*SealedIndexV2, error) {
 	oc := openConfig(opts)
-	container, err := sealedfile.OpenSealedV2Region(region, VHNSW002Magic, oc.SealedOpenOptions)
+	container, err := sealedfile.OpenSealedV2Region(region, VHNSW002Magic, oc.openOpts)
 	if err != nil {
 		return nil, sealed.MapStoreIOErr(err, ErrBadMagic, ErrBadVersion, ErrChecksumMismatch, ErrCorruptFile)
 	}

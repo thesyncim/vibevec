@@ -2,6 +2,13 @@
 
 This document summarizes the primary exported APIs across `github.com/thesyncim/vibevec`. Run `go doc` on any package for complete method signatures and doc comments.
 
+## `vibevec` (root)
+
+Shared value types and sentinel errors re-exported/used across `hnsw`, `colbert`, `sparsevec`, and `hybrid` with zero `internal/` type leaks:
+- `Hit` (`DocID uint64`, `Score float32`) — aliased by `colbert.Hit`, `sparsevec.Hit`, and `hybrid.Hit`.
+- `OrdinalMeta`, `OrdinalFingerprint`, `OrdinalTable`, `NewOrdinalTable`
+- `ErrInvalidOrdinalMeta`, `ErrOrdinalSpaceMismatch`
+
 ## `hnsw`
 
 ### Core Index
@@ -80,9 +87,7 @@ This document summarizes the primary exported APIs across `github.com/thesyncim/
 - `BuildOrdinalSpace(...)`, `OrdinalSpace`, `ErrOrdinalSpaceMismatch`
 
 ### Filtered RaBitQ + BP128 Fusion
-- `DocFilter`, `FilteredFusionEngine`, `FilteredFusionQuery`, `FilteredFusionScratch`
+- `RoaringFilter` (zero-alloc interface satisfied by `*storeio.RoaringView`, `*sealedfile.RoaringView`, or any read-only Roaring bitmap view exposing `Count()`, `Contains(uint32)`, and `AppendIDsInto([]uint32) []uint32`)
+- `DocFilter` (`FilterSet *filterset.FilterSet`, `Roaring RoaringFilter`, `DocBitset []uint64`)
+- `FilteredFusionEngine`, `FilteredFusionQuery`, `FilteredFusionScratch`
 - `NewFilteredFusionScratch`, `AcquireFilteredFusionScratch`, `ReleaseFilteredFusionScratch`
-
-## API Boundary Notes
-
-`OrdinalFingerprint` (accepted by `WithExpectedOrdinalFingerprint`) and `RoaringView` (field `DocFilter.Roaring`) live in `internal/sealedfile`. External callers can pass fingerprints returned by `SealedIndexV2.OrdinalFingerprint()` directly to `WithExpectedOrdinalFingerprint`. Downstream callers that need to construct `DocFilter.Roaring` outside this module will want a public wrapper or exported alias in a future minor release.

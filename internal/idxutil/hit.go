@@ -1,10 +1,9 @@
 package idxutil
 
+import "github.com/thesyncim/vibevec"
+
 // Hit is one scored document. Rank by descending score, then ascending ID.
-type Hit struct {
-	DocID uint64
-	Score float32
-}
+type Hit = vibevec.Hit
 
 // HitOrder keeps the comparison policy separate from the heap storage.
 type HitOrder bool

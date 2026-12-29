@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/thesyncim/vibevec/internal/idxutil"
+	"github.com/thesyncim/vibevec"
 )
 
 // Quantization controls how multi-vector token embeddings are compressed and
@@ -116,7 +116,7 @@ type Q2Meta struct {
 
 // Hit represents one reranked document scored by MaxSim (ordered descending by Score,
 // ties broken by ascending DocID).
-type Hit = idxutil.Hit
+type Hit = vibevec.Hit
 
 // Stats reports runtime size and memory accounting for an Index.
 type Stats struct {

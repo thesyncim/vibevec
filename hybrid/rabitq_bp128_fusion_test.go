@@ -763,3 +763,70 @@ func BenchmarkFilteredFusion_RaBitQ_BP128_Sparse(b *testing.B) {
 		DenseK: 32, SparseK: 32, BM25K: 32, TopK: 10, Fusion: FusionRRF,
 	}, false)
 }
+
+func BenchmarkDocFilterRoaringInterface(b *testing.B) {
+	const numDocs = 4096
+	ids := make([]uint32, 0, numDocs/4)
+	for i := 0; i < numDocs; i += 4 {
+		ids = append(ids, uint32(i))
+	}
+	raw, err := sealedfile.BuildVRP1Into(nil, ids, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var rv sealedfile.RoaringView
+	if err := sealedfile.OpenVRP1Into(raw, &rv); err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("Allows", func(b *testing.B) {
+		f := DocFilter{Roaring: &rv}
+		b.ReportAllocs()
+		b.ResetTimer()
+		var allowed int
+		for i := 0; i < b.N; i++ {
+			if f.Allows(uint64(i & (numDocs - 1))) {
+				allowed++
+			}
+		}
+		if allowed < 0 {
+			b.Fatal(allowed)
+		}
+	})
+
+	b.Run("PrepareFastFilter", func(b *testing.B) {
+		f := DocFilter{Roaring: &rv}
+		sc := NewFilteredFusionScratch()
+		if empty := sc.prepareFastFilter(f); empty {
+			b.Fatal("unexpected empty filter")
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if sc.prepareFastFilter(f) {
+				b.Fatal("unexpected empty filter")
+			}
+		}
+	})
+
+	b.Run("SearchInto", func(b *testing.B) {
+		fx := buildFilteredFixture(b, numDocs, 64, 2026)
+		eng := &FilteredFusionEngine{RaBitQ: fx.rbq4, BM25: fx.bm25, Sparse: fx.sparse}
+		q := FilteredFusionQuery{
+			Dense: fx.qDense, Sparse: fx.qSparse, BM25Query: &fx.bm25Query,
+			Filter: DocFilter{Roaring: &rv},
+			DenseK: 32, SparseK: 32, BM25K: 32, TopK: 10, Fusion: FusionRRF,
+		}
+		sc := NewFilteredFusionScratch()
+		if _, err := eng.SearchInto(&q, sc); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, err := eng.SearchInto(&q, sc); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

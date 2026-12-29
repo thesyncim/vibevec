@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/thesyncim/vibevec/internal/idxutil"
+	"github.com/thesyncim/vibevec"
 )
 
 const (
@@ -187,7 +187,7 @@ type SearchOptions struct {
 
 // Hit represents one scored document returned by SparseIndex search, ordered
 // by descending Score (ties broken by ascending DocID).
-type Hit = idxutil.Hit
+type Hit = vibevec.Hit
 
 // Stats reports runtime size and memory accounting for a SparseIndex.
 type Stats struct {

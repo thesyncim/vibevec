@@ -23,7 +23,7 @@ func openConfig(opts []OpenV2Option) openV2Config {
 // OpenSealedV2 opens, memory-maps, and strictly validates a VSPV002 sidecar.
 func OpenSealedV2(path string, opts ...OpenV2Option) (*SealedIndexV2, error) {
 	oc := openConfig(opts)
-	container, err := sealedfile.OpenSealedV2(path, VSPV002Magic, oc.SealedOpenOptions)
+	container, err := sealedfile.OpenSealedV2(path, VSPV002Magic, oc.openOpts)
 	if err != nil {
 		return nil, sealed.MapStoreIOErr(err, ErrBadMagic, ErrBadVersion, ErrChecksumMismatch, ErrCorruptFile)
 	}

@@ -13,6 +13,16 @@ import (
 	"github.com/thesyncim/vibevec/sparsevec"
 )
 
+// RoaringFilter is implemented by any read-only Roaring bitmap view
+// (such as storeio.RoaringView or sealedfile.RoaringView) without adapters.
+type RoaringFilter interface {
+	Count() uint64
+	Contains(id uint32) bool
+	AppendIDsInto(dst []uint32) []uint32
+}
+
+var _ RoaringFilter = (*sealedfile.RoaringView)(nil)
+
 // DocFilter restricts filtered hybrid retrieval using zero-allocation bitmap
 // lookups. When multiple fields are set, a document must match all of them
 // (logical AND intersection).
@@ -20,7 +30,7 @@ type DocFilter struct {
 	// FilterSet restricts candidates to dense ordinals/docIDs set in the bitset.
 	FilterSet *filterset.FilterSet
 	// Roaring restricts candidates to uint32 docIDs contained in the Roaring bitmap.
-	Roaring *sealedfile.RoaringView
+	Roaring RoaringFilter
 	// DocBitset restricts candidates to docIDs with bit (id&63) set in DocBitset[id>>6].
 	DocBitset []uint64
 }

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/thesyncim/vibevec"
 	"github.com/thesyncim/vibevec/internal/idxutil"
 	"github.com/thesyncim/vibevec/internal/memlife"
 	"github.com/thesyncim/vibevec/internal/sealedfile"
@@ -124,40 +125,40 @@ func WithSealTierACount(tierACount uint32) SealV2Option {
 type OpenV2Option func(*openV2Config)
 
 type openV2Config struct {
-	sealedfile.SealedOpenOptions
+	openOpts               sealedfile.SealedOpenOptions
 	hasExpectedFingerprint bool
-	expectedFingerprint    sealedfile.OrdinalFingerprint
+	expectedFingerprint    vibevec.OrdinalFingerprint
 }
 
 // WithVerifyFullSHA256 enables full-file SHA-256 verification on OpenSealedV2
 // in addition to header and per-section CRC32C checks.
 func WithVerifyFullSHA256(verify bool) OpenV2Option {
-	return func(c *openV2Config) { c.VerifyFullSHA256 = verify }
+	return func(c *openV2Config) { c.openOpts.VerifyFullSHA256 = verify }
 }
 
 // WithPrewarm issues OS prefetch hints (MADV_WILLNEED) on hot mapped slabs.
 func WithPrewarm(prewarm bool) OpenV2Option {
-	return func(c *openV2Config) { c.Prewarm = prewarm }
+	return func(c *openV2Config) { c.openOpts.Prewarm = prewarm }
 }
 
 // WithMlock attempts best-effort physical memory locking on mapped slabs
 // (failures are non-fatal).
 func WithMlock(mlock bool) OpenV2Option {
-	return func(c *openV2Config) { c.Mlock = mlock }
+	return func(c *openV2Config) { c.openOpts.Mlock = mlock }
 }
 
-// WithExpectedGeneration fails closed with sealedfile.ErrOrdinalSpaceMismatch if
+// WithExpectedGeneration fails closed with vibevec.ErrOrdinalSpaceMismatch if
 // the sidecar header's generation does not equal gen.
 func WithExpectedGeneration(gen uint64) OpenV2Option {
 	return func(c *openV2Config) {
-		c.HasExpectedGeneration = true
-		c.ExpectedGeneration = gen
+		c.openOpts.HasExpectedGeneration = true
+		c.openOpts.ExpectedGeneration = gen
 	}
 }
 
-// WithExpectedOrdinalFingerprint fails closed with sealedfile.ErrOrdinalSpaceMismatch
+// WithExpectedOrdinalFingerprint fails closed with vibevec.ErrOrdinalSpaceMismatch
 // if the sidecar's dense ordinal space does not match fp.
-func WithExpectedOrdinalFingerprint(fp sealedfile.OrdinalFingerprint) OpenV2Option {
+func WithExpectedOrdinalFingerprint(fp vibevec.OrdinalFingerprint) OpenV2Option {
 	return func(c *openV2Config) {
 		c.hasExpectedFingerprint = true
 		c.expectedFingerprint = fp
@@ -193,8 +194,8 @@ type SealedIndexV2 struct {
 	trackedBytes uint64
 
 	searchGraph
-	ordinals  sealedfile.OrdinalTable
-	ordinalFP sealedfile.OrdinalFingerprint
+	ordinals  vibevec.OrdinalTable
+	ordinalFP vibevec.OrdinalFingerprint
 
 	idMapMu sync.Mutex
 	idMode  atomic.Uint32 // 0=unknown, 1=identity, 2=map
@@ -244,18 +245,18 @@ func (idx *SealedIndexV2) Config() Config { return idx.cfg }
 
 // OrdinalMeta returns a copy of the generation-scoped dense ordinal metadata.
 // Safe to call concurrently with or after Close (value copy, 0 allocs).
-func (idx *SealedIndexV2) OrdinalMeta() sealedfile.OrdinalMeta {
+func (idx *SealedIndexV2) OrdinalMeta() vibevec.OrdinalMeta {
 	if idx == nil {
-		return sealedfile.OrdinalMeta{}
+		return vibevec.OrdinalMeta{}
 	}
 	return idx.ordinals.Meta()
 }
 
 // OrdinalFingerprint returns the cached ordinal-space fingerprint computed at
 // Open time. Safe to call concurrently with or after Close (0 allocs).
-func (idx *SealedIndexV2) OrdinalFingerprint() sealedfile.OrdinalFingerprint {
+func (idx *SealedIndexV2) OrdinalFingerprint() vibevec.OrdinalFingerprint {
 	if idx == nil {
-		return sealedfile.OrdinalFingerprint{}
+		return vibevec.OrdinalFingerprint{}
 	}
 	return idx.ordinalFP
 }
@@ -264,7 +265,7 @@ func (idx *SealedIndexV2) OrdinalFingerprint() sealedfile.OrdinalFingerprint {
 // ordinal space (generation, count, Tier-A prefix, and external IDs).
 // Safe to call concurrently with or after Close (0 allocs).
 func (idx *SealedIndexV2) SameOrdinalSpace(other interface {
-	OrdinalFingerprint() sealedfile.OrdinalFingerprint
+	OrdinalFingerprint() vibevec.OrdinalFingerprint
 }) bool {
 	return idx != nil && other != nil && idx.ordinalFP == other.OrdinalFingerprint()
 }
@@ -282,10 +283,10 @@ func (idx *SealedIndexV2) ExternalID(ord uint32) (uint64, bool) {
 }
 
 // WithOrdinals pins the underlying mmap region for the duration of fn and
-// invokes fn with the dense OrdinalTable view. Returns sealedfile.ErrSealedClosed
-// if idx has been closed. Callers must not retain the OrdinalTable or slices
-// derived from it after fn returns.
-func (idx *SealedIndexV2) WithOrdinals(fn func(sealedfile.OrdinalTable) error) error {
+// invokes fn with the dense OrdinalTable view. Returns an error wrapping the
+// closed sentinel if idx has been closed. Callers must not retain the
+// OrdinalTable or slices derived from it after fn returns.
+func (idx *SealedIndexV2) WithOrdinals(fn func(vibevec.OrdinalTable) error) error {
 	if fn == nil {
 		return nil
 	}

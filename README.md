@@ -13,6 +13,7 @@ Pure-Go, zero-CGO SIMD vector and hybrid retrieval engine (`hnsw`, `colbert`, `s
 
 | Package | Purpose |
 | :--- | :--- |
+| [`vibevec`](ordinal.go) | Shared public value types (`Hit`, `OrdinalMeta`, `OrdinalFingerprint`, `OrdinalTable`) and sentinel errors (`ErrInvalidOrdinalMeta`, `ErrOrdinalSpaceMismatch`) with zero `internal/` leaks across exported APIs |
 | [`hnsw`](hnsw/) | Dense HNSW ANN (`MetricCosine`, `MetricL2`, `MetricInnerProduct`), `QuantNone` / `QuantSQ8` / `QuantSQ4`, exact rerank, `RaBitQ` / `RaBitQEx` / `IVFRaBitQ` / `IVFRaBitQEx`, flat `VamanaRaBitQ` (`VVR1`), `filterset.FilterSet` pushdown, LZ4 stream persistence, and `VHNSW002` sealed mmap |
 | [`colbert`](colbert/) | Multi-vector late-interaction MaxSim engine (`QuantSQ8`, `Quant2Bit`, `QuantBinary`, `QuantF32`), SIMD MaxSim & token encoding, zero-alloc `RerankInto`, and `VCOLB002` sealed mmap |
 | [`sparsevec`](sparsevec/) | Learned sparse vector engine (`ValueFloat32` / `ValueFloat16`, pgvector 1-based text syntax), Block-Max MaxScore / WAND inverted index (`QuantU16` / `QuantU8`, `BlockSize = 128`), SIMD distance kernels, BP128 persistence, and `VSPV002` sealed mmap |

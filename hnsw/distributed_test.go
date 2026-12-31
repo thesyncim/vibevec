@@ -816,6 +816,57 @@ func TestDistributedConcurrentReadWriteCloseRace(t *testing.T) {
 	}
 }
 
+type infAndDeletedMockShard struct {
+	id uint32
+}
+
+func (m *infAndDeletedMockShard) ShardID() uint32 { return m.id }
+func (m *infAndDeletedMockShard) SearchShardInto(_ context.Context, _ []float32, _, _ int, _ func(uint64) bool, _ *SearchScratch, dst []SearchResult) ([]SearchResult, error) {
+	return append(dst[:0],
+		SearchResult{ID: 1, Distance: 1.0}, // live finite vector whose exact distance overflows to +Inf
+		SearchResult{ID: 2, Distance: 2.0}, // concurrently deleted before Phase 2
+	), nil
+}
+func (m *infAndDeletedMockShard) SearchCoarseInto(ctx context.Context, query []float32, k, ef int, filter func(uint64) bool, scratch *SearchScratch, dst []SearchResult) ([]SearchResult, error) {
+	return m.SearchShardInto(ctx, query, k, ef, filter, scratch, dst)
+}
+func (m *infAndDeletedMockShard) ScoreExactBatch(_ context.Context, _ []float32, docIDs []uint64, _ *SearchScratch, outDists []float32, outFound []bool) error {
+	for i, docID := range docIDs {
+		switch docID {
+		case 1:
+			outDists[i] = float32(math.Inf(1))
+			outFound[i] = true
+		case 2:
+			outDists[i] = 0
+			outFound[i] = false
+		default:
+			outFound[i] = false
+		}
+	}
+	return nil
+}
+
+func TestDistributedTwoPhasePreservesInfDistanceAndDropsDeleted(t *testing.T) {
+	shard := &infAndDeletedMockShard{id: 0}
+	dist, err := NewDistributedIndex(DistributedConfig{
+		TwoPhaseRerank:  true,
+		RerankFactor:    2,
+		DefaultEfSearch: 16,
+	}, []ShardSearcher{shard})
+	if err != nil {
+		t.Fatalf("NewDistributedIndex: %v", err)
+	}
+	defer dist.Close()
+
+	res, meta, err := dist.Search(context.Background(), []float32{1, 0, 0, 0}, 2, nil)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(res) != 1 || res[0].ID != 1 || !math.IsInf(float64(res[0].Distance), 1) {
+		t.Fatalf("got %+v (meta=%+v), want single live doc ID=1 with +Inf distance", res, meta)
+	}
+}
+
 func FuzzDistributedRouting(f *testing.F) {
 	f.Add(uint8(4), uint64(42), int(10), uint64(100))
 	f.Add(uint8(1), uint64(0), int(1), uint64(1))

@@ -33,6 +33,8 @@ const (
 	rabitqExHdrLen = 36 // magic(4)+ver(1)+metric(1)+bits(1)+flags(1)+dim(4)+byteGroups(4)+count(4)+seed(8)+rsv(4)+crc(4)
 
 	rabitqExFlagHasCentroid = 1 << 0
+	rabitqExFlagHasDotXC    = 1 << 1
+	rabitqExFlagMask        = rabitqExFlagHasCentroid | rabitqExFlagHasDotXC
 	rabitqExMetaFloats      = 3 // factor, normSq, rawNorm (12 B/vec)
 	rabitqExBlockVecs       = 16
 )
@@ -53,6 +55,7 @@ type RaBitQExStore struct {
 	centroid   []float32 // optional length dim (nil == origin-centered)
 	blocks     []uint8   // numBlocks * byteGroups * 16 (100% noscan)
 	meta       []float32 // count * 3: [factor, normSq, rawNorm] (100% noscan)
+	dotXC      []float32 // count (populated when centroid != nil && metric != MetricL2: <x-c, c>)
 	signs1     []float32 // deterministic +/-1 mask (dim)
 	signs2     []float32 // deterministic +/-1 mask (dim)
 }
@@ -73,6 +76,7 @@ type RaBitQExQuery struct {
 	numTables  int // 2 * byteGroups (one 16-byte LUT per nibble)
 	normSq     float32
 	rawNorm    float32
+	dotCQ      float32 // <c, q> (when centroid != nil)
 	lutDelta   float32
 	lutBias    float32 // numTables * lutMin
 	rot        []float32
@@ -164,6 +168,11 @@ func (s *RaBitQExStore) Reserve(capVecs int) {
 		copy(next, s.meta)
 		s.meta = next
 	}
+	if s.centroid != nil && s.metric != MetricL2 && cap(s.dotXC) < capVecs {
+		next := make([]float32, len(s.dotXC), capVecs)
+		copy(next, s.dotXC)
+		s.dotXC = next
+	}
 }
 
 // Add quantizes and packs vec into its 16-vector FastScan block using reusable
@@ -187,14 +196,19 @@ func (s *RaBitQExStore) Add(vec []float32, scratch *RaBitQExScratch) (int, error
 	codes := scratch.codes[:s.paddedDim]
 	bestC := scratch.bestC[:s.paddedDim]
 
-	var normSq, rawNormSq float64
+	var normSq, rawNormSq, dotXC float64
+	trackDotXC := s.centroid != nil && s.metric != MetricL2
 	if s.centroid != nil {
 		for i := range s.dim {
 			v := float64(vec[i])
 			rawNormSq += v * v
-			d := v - float64(s.centroid[i])
+			cd := float64(s.centroid[i])
+			d := v - cd
 			rot[i] = float32(d)
 			normSq += d * d
+			if trackDotXC {
+				dotXC += d * cd
+			}
 		}
 	} else {
 		for i := range s.dim {
@@ -224,6 +238,9 @@ func (s *RaBitQExStore) Add(vec []float32, scratch *RaBitQExScratch) (int, error
 	if normSq <= 0 || !isFiniteF64(normSq) {
 		// Neutral zero-factor entry; code bytes remain zero (already cleared).
 		meta[0], meta[1], meta[2] = 0, 0, rawNorm
+		if trackDotXC {
+			s.dotXC = append(s.dotXC, 0)
+		}
 		s.count++
 		return id, nil
 	}
@@ -337,6 +354,9 @@ func (s *RaBitQExStore) Add(vec []float32, scratch *RaBitQExScratch) (int, error
 	meta[0] = factor
 	meta[1] = float32(normSq)
 	meta[2] = rawNorm
+	if trackDotXC {
+		s.dotXC = append(s.dotXC, float32(dotXC))
+	}
 	s.count++
 	return id, nil
 }
@@ -364,14 +384,16 @@ func (dst *RaBitQExQuery) prepare(q []float32, dim, bits, byteGroups int, centro
 	}
 	lut := dst.lut[:needLUT]
 
-	var normSq, rawNormSq float64
+	var normSq, rawNormSq, dotCQ float64
 	if len(centroid) != 0 {
 		for i := range dim {
 			v := float64(q[i])
 			rawNormSq += v * v
-			d := v - float64(centroid[i])
+			cd := float64(centroid[i])
+			d := v - cd
 			rot[i] = float32(d)
 			normSq += d * d
+			dotCQ += cd * v
 		}
 	} else {
 		for i := range dim {
@@ -459,6 +481,7 @@ func (dst *RaBitQExQuery) prepare(q []float32, dim, bits, byteGroups int, centro
 	dst.numTables = numTables
 	dst.normSq = float32(normSq)
 	dst.rawNorm = float32(math.Sqrt(rawNormSq))
+	dst.dotCQ = float32(dotCQ)
 	dst.lutDelta = float32(lutDelta)
 	dst.lutBias = float32(float64(numTables) * lutMin)
 	dst.rot = rot
@@ -516,6 +539,8 @@ func (s *RaBitQExStore) BatchDistancesInto(dst []float32, q *RaBitQExQuery) []fl
 			}
 		}
 	case MetricCosine:
+		dotXC := s.dotXC
+		qDotCQ := q.dotCQ
 		for bi := range numBlocks {
 			blk := blocks[:blkSize]
 			blocks = blocks[blkSize:]
@@ -526,6 +551,9 @@ func (s *RaBitQExStore) BatchDistancesInto(dst []float32, q *RaBitQExQuery) []fl
 				id := baseID + lane
 				mOff := id * rabitqExMetaFloats
 				estDot := meta[mOff] * (lutDelta*float32(out[lane]) + lutBias)
+				if dotXC != nil {
+					estDot += dotXC[id] + qDotCQ
+				}
 				denom := meta[mOff+2] * qRawNorm
 				if denom <= 0 {
 					dst[id] = 1
@@ -535,6 +563,8 @@ func (s *RaBitQExStore) BatchDistancesInto(dst []float32, q *RaBitQExQuery) []fl
 			}
 		}
 	default:
+		dotXC := s.dotXC
+		qDotCQ := q.dotCQ
 		for bi := range numBlocks {
 			blk := blocks[:blkSize]
 			blocks = blocks[blkSize:]
@@ -545,6 +575,9 @@ func (s *RaBitQExStore) BatchDistancesInto(dst []float32, q *RaBitQExQuery) []fl
 				id := baseID + lane
 				mOff := id * rabitqExMetaFloats
 				estDot := meta[mOff] * (lutDelta*float32(out[lane]) + lutBias)
+				if dotXC != nil {
+					estDot += dotXC[id] + qDotCQ
+				}
 				dst[id] = -estDot
 			}
 		}
@@ -579,6 +612,8 @@ func (s *RaBitQExStore) TopKInto(q *RaBitQExQuery, k int, dstIDs []int, dstDists
 	lutBias := q.lutBias
 	qNormSq := q.normSq
 	qRawNorm := q.rawNorm
+	qDotCQ := q.dotCQ
+	dotXC := s.dotXC
 	meta := s.meta
 	blocks := s.blocks
 	out := &q.scanOut
@@ -591,25 +626,7 @@ func (s *RaBitQExStore) TopKInto(q *RaBitQExQuery, k int, dstIDs []int, dstDists
 		limit := min(rabitqExBlockVecs, s.count-baseID)
 		for lane := range limit {
 			id := baseID + lane
-			mOff := id * rabitqExMetaFloats
-			estDot := meta[mOff] * (lutDelta*float32(out[lane]) + lutBias)
-			var d float32
-			switch s.metric {
-			case MetricL2:
-				d = meta[mOff+1] + qNormSq - 2.0*estDot
-				if d < 0 {
-					d = 0
-				}
-			case MetricCosine:
-				denom := meta[mOff+2] * qRawNorm
-				if denom <= 0 {
-					d = 1
-				} else {
-					d = 1.0 - estDot/denom
-				}
-			default:
-				d = -estDot
-			}
+			d := rabitqExDistFromScore(s.metric, meta, id, out[lane], lutDelta, lutBias, qNormSq, qRawNorm, dotXC, qDotCQ)
 			if d != d {
 				continue
 			}
@@ -640,13 +657,20 @@ func (s *RaBitQExStore) TopKInto(q *RaBitQExQuery, k int, dstIDs []int, dstDists
 func (s *RaBitQExStore) MarshalAppend(dst []byte) []byte {
 	var flags uint8
 	if s.centroid != nil {
-		flags = rabitqExFlagHasCentroid
+		flags |= rabitqExFlagHasCentroid
+	}
+	hasDotXC := len(s.dotXC) > 0 && s.centroid != nil && s.metric != MetricL2
+	if hasDotXC {
+		flags |= rabitqExFlagHasDotXC
 	}
 	numBlocks := (s.count + rabitqExBlockVecs - 1) / rabitqExBlockVecs
 	blkBytes := numBlocks * s.byteGroups * rabitqExBlockVecs
 	payloadLen := blkBytes + s.count*rabitqExMetaFloats*4
 	if s.centroid != nil {
 		payloadLen += s.dim * 4
+	}
+	if hasDotXC {
+		payloadLen += s.count * 4
 	}
 	start := len(dst)
 	dst = slices.Grow(dst, rabitqExHdrLen+payloadLen)[:start+rabitqExHdrLen+payloadLen]
@@ -676,6 +700,12 @@ func (s *RaBitQExStore) MarshalAppend(dst []byte) []byte {
 		binary.LittleEndian.PutUint32(dst[pos:], math.Float32bits(m))
 		pos += 4
 	}
+	if hasDotXC {
+		for _, v := range s.dotXC[:s.count] {
+			binary.LittleEndian.PutUint32(dst[pos:], math.Float32bits(v))
+			pos += 4
+		}
+	}
 	binary.LittleEndian.PutUint32(hdr[32:36], rabitqCRC32(dst[start+rabitqExHdrLen:pos]))
 	return dst
 }
@@ -690,7 +720,7 @@ func UnmarshalRaBitQEx(src []byte) (*RaBitQExStore, error) {
 	metric := Metric(src[5])
 	bitsPerDim := int(src[6])
 	flags := src[7]
-	if !metric.Valid() || flags&^rabitqExFlagHasCentroid != 0 {
+	if !metric.Valid() || flags&^rabitqExFlagMask != 0 {
 		return nil, ErrRaBitQExCorrupt
 	}
 	dim := int(binary.LittleEndian.Uint32(src[8:12]))
@@ -702,11 +732,19 @@ func UnmarshalRaBitQEx(src []byte) (*RaBitQExStore, error) {
 	if !ok || byteGroups != wantGroups || count < 0 || seed == 0 {
 		return nil, ErrRaBitQExCorrupt
 	}
+	hasCentroid := flags&rabitqExFlagHasCentroid != 0
+	hasDotXC := flags&rabitqExFlagHasDotXC != 0
+	if hasDotXC && (!hasCentroid || metric == MetricL2) {
+		return nil, ErrRaBitQExCorrupt
+	}
 	numBlocks := (uint64(count) + rabitqExBlockVecs - 1) / rabitqExBlockVecs
 	blkBytes := numBlocks * uint64(byteGroups) * rabitqExBlockVecs
 	payloadLen := blkBytes + uint64(count)*rabitqExMetaFloats*4
-	if flags&rabitqExFlagHasCentroid != 0 {
+	if hasCentroid {
 		payloadLen += uint64(dim) * 4
+	}
+	if hasDotXC {
+		payloadLen += uint64(count) * 4
 	}
 	if uint64(len(src)-rabitqExHdrLen) != payloadLen {
 		return nil, ErrRaBitQExCorrupt
@@ -730,6 +768,18 @@ func UnmarshalRaBitQEx(src []byte) (*RaBitQExStore, error) {
 		meta[i] = math.Float32frombits(binary.LittleEndian.Uint32(src[pos:]))
 		pos += 4
 	}
+	var dotXC []float32
+	if hasDotXC {
+		dotXC = make([]float32, count)
+		for i := range dotXC {
+			v := math.Float32frombits(binary.LittleEndian.Uint32(src[pos:]))
+			if !isFiniteF32(v) {
+				return nil, ErrRaBitQExCorrupt
+			}
+			dotXC[i] = v
+			pos += 4
+		}
+	}
 	return &RaBitQExStore{
 		dim:        dim,
 		paddedDim:  paddedDim,
@@ -741,6 +791,7 @@ func UnmarshalRaBitQEx(src []byte) (*RaBitQExStore, error) {
 		centroid:   centroid,
 		blocks:     blocks,
 		meta:       meta,
+		dotXC:      dotXC,
 		signs1:     buildRaBitQSigns(dim, seed^0x517cc1b727220a95),
 		signs2:     buildRaBitQSigns(dim, seed^0x6c62272e07bb0142),
 	}, nil

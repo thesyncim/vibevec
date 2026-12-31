@@ -152,6 +152,22 @@ func TestBytePoolMinMaxAndDrop(t *testing.T) {
 	}
 }
 
+func TestBytePoolUnboundedMaxCap(t *testing.T) {
+	for _, maxCap := range []int{0, -1} {
+		bp := NewBytePool(128, maxCap)
+		b := bp.Get(64)
+		*b = append(*b, "retain"...)
+		bp.Put(b)
+		if *b == nil || cap(*b) < 128 {
+			t.Fatalf("maxCap=%d: buffer was dropped on Put (buf=%v cap=%d)", maxCap, *b, cap(*b))
+		}
+		b2 := bp.Get(64)
+		if len(*b2) != 0 || cap(*b2) < 128 {
+			t.Fatalf("maxCap=%d: Get returned len=%d cap=%d, want len=0 cap>=128", maxCap, len(*b2), cap(*b2))
+		}
+	}
+}
+
 func TestPoolAndBytePoolWarmZeroAllocs(t *testing.T) {
 	p := NewPool(
 		func() *testPooledBuf { return &testPooledBuf{data: make([]byte, 0, 128)} },

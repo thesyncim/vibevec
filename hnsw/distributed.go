@@ -1007,7 +1007,8 @@ func (d *DistributedIndex) SearchWithEfInto(ctx context.Context, query []float32
 	// Reconcile exact distances (or fallback cleanly on partial-shard Phase-2 error).
 	phase2Partial := false
 	keepMask := scratch.rerankFound
-	// Track deleted docs by marking Distance = +Inf then filtering out cleanly (0 allocs).
+	// Track concurrently deleted docs out-of-band via winnerShards[pos] = -1 so
+	// live finite vectors whose distance overflows float32 to +Inf are preserved.
 	for i := 0; i < numShards; i++ {
 		ids := scratch.rerankDocIDs[i]
 		if len(ids) == 0 {
@@ -1037,17 +1038,17 @@ func (d *DistributedIndex) SearchWithEfInto(ctx context.Context, query []float32
 		found := keepMask[i]
 		for j, pos := range positions {
 			if !found[j] {
-				winners[pos].Distance = float32(math.Inf(1))
+				winnerShards[pos] = -1
 			} else {
 				winners[pos].Distance = dists[j]
 			}
 		}
 	}
 
-	// Compact out any concurrently deleted docs whose Distance was marked +Inf.
+	// Compact out any concurrently deleted docs marked with winnerShards[i] < 0.
 	kept := 0
 	for i := range winners {
-		if !math.IsInf(float64(winners[i].Distance), 1) {
+		if winnerShards[i] >= 0 {
 			winners[kept] = winners[i]
 			kept++
 		}

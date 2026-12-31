@@ -388,6 +388,136 @@ func TestRaBitQRecallAndSpaceMatrix(t *testing.T) {
 	}
 }
 
+func TestRaBitQNonL2Centroid(t *testing.T) {
+	const (
+		dim = 64
+		n   = 32
+	)
+	rng := rand.New(rand.NewSource(707))
+	centroid := make([]float32, dim)
+	for i := range dim {
+		centroid[i] = 10.0 // far from origin so missing dotXC+dotCQ breaks rankings completely
+	}
+	vecs := make([]float32, n*dim)
+	for i := range n {
+		for d := range dim {
+			vecs[i*dim+d] = centroid[d] + float32(rng.NormFloat64())
+		}
+	}
+	qv := make([]float32, dim)
+	copy(qv, vecs[:dim])
+
+	for _, metric := range []Metric{MetricCosine, MetricInnerProduct} {
+		store, err := NewRaBitQStore(dim, metric, 99, centroid)
+		if err != nil {
+			t.Fatalf("metric=%v NewRaBitQStore: %v", metric, err)
+		}
+		store.Reserve(n + 1)
+		var sc RaBitQScratch
+		for i := range n {
+			if _, err := store.Add(vecs[i*dim:(i+1)*dim], &sc); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Exact centroid vector hits the zero-residual early-return path.
+		cID, err := store.Add(centroid, &sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var q RaBitQQuery
+		if err := store.PrepareQueryInto(&q, qv); err != nil {
+			t.Fatal(err)
+		}
+		batch := store.BatchDistancesInto(nil, &q)
+		topIDs, topD := store.TopKInto(&q, 5, nil, nil)
+		for i := range store.Len() {
+			d := store.Distance(&q, i)
+			if math.Float32bits(d) != math.Float32bits(batch[i]) {
+				t.Fatalf("metric=%v id=%d: Distance=%g != Batch=%g", metric, i, d, batch[i])
+			}
+		}
+		if len(topIDs) != 5 {
+			t.Fatalf("metric=%v: len(topIDs)=%d, want 5", metric, len(topIDs))
+		}
+		if metric == MetricCosine && topIDs[0] != 0 {
+			t.Fatalf("metric=%v: topIDs=%v topD=%v, want topIDs[0]=0", metric, topIDs, topD)
+		}
+		// Verify every vector's distance matches exact metric (proves dotXC+dotCQ correction).
+		var qNormSq float64
+		for d := range dim {
+			qNormSq += float64(qv[d]) * float64(qv[d])
+		}
+		for i := range n {
+			var dot, xNormSq float64
+			for d := range dim {
+				xd := float64(vecs[i*dim+d])
+				dot += xd * float64(qv[d])
+				xNormSq += xd * xd
+			}
+			var want, tol float64
+			if metric == MetricCosine {
+				want = 1.0 - dot/(math.Sqrt(xNormSq)*math.Sqrt(qNormSq))
+				tol = 0.05
+			} else {
+				want = -dot
+				tol = math.Max(1.0, math.Abs(want)*0.05)
+			}
+			if diff := math.Abs(float64(batch[i]) - want); diff > tol {
+				t.Fatalf("metric=%v id=%d dist=%g want=%g (diff=%g tol=%g)", metric, i, batch[i], want, diff, tol)
+			}
+		}
+
+		// Verify exact-centroid vector includes dotCQ (and zero residual/dotXC).
+		var exactDot, cNormSq float64
+		for d := range dim {
+			exactDot += float64(centroid[d]) * float64(qv[d])
+			cNormSq += float64(centroid[d]) * float64(centroid[d])
+		}
+		var wantC float64
+		if metric == MetricCosine {
+			wantC = 1.0 - exactDot/(math.Sqrt(cNormSq)*math.Sqrt(qNormSq))
+		} else {
+			wantC = -exactDot
+		}
+		if diff := math.Abs(float64(batch[cID]) - wantC); diff > 1e-2 {
+			t.Fatalf("metric=%v centroid dist=%g want=%g (diff=%g)", metric, batch[cID], wantC, diff)
+		}
+
+		// Round-trip preserves dotXC bit-exact.
+		raw := store.MarshalAppend(nil)
+		if raw[6]&rabitqFlagHasDotXC == 0 {
+			t.Fatalf("metric=%v: expected rabitqFlagHasDotXC to be set", metric)
+		}
+		dec, err := UnmarshalRaBitQ(raw)
+		if err != nil {
+			t.Fatalf("metric=%v UnmarshalRaBitQ: %v", metric, err)
+		}
+		var q2 RaBitQQuery
+		if err := dec.PrepareQueryInto(&q2, qv); err != nil {
+			t.Fatal(err)
+		}
+		batch2 := dec.BatchDistancesInto(nil, &q2)
+		for i := range batch {
+			if math.Float32bits(batch[i]) != math.Float32bits(batch2[i]) {
+				t.Fatalf("metric=%v id=%d round-trip mismatch: %g vs %g", metric, i, batch[i], batch2[i])
+			}
+		}
+
+		// Reject hasDotXC combined with MetricL2 or without hasCentroid.
+		badMetric := slices.Clone(raw)
+		badMetric[5] = byte(MetricL2)
+		if _, err := UnmarshalRaBitQ(badMetric); err == nil {
+			t.Fatalf("metric=%v: expected error when hasDotXC set with MetricL2", metric)
+		}
+		badFlag := slices.Clone(raw)
+		badFlag[6] = rabitqFlagHasDotXC
+		if _, err := UnmarshalRaBitQ(badFlag); err == nil {
+			t.Fatalf("metric=%v: expected error when hasDotXC set without hasCentroid", metric)
+		}
+	}
+}
+
 func BenchmarkRaBitQ(b *testing.B) {
 	const n = 4096
 	for _, dim := range []int{128, 384, 768, 1536} {

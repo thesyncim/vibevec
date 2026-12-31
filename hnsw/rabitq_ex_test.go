@@ -306,6 +306,149 @@ func TestRaBitQExRecallAndSpaceMatrix(t *testing.T) {
 	}
 }
 
+func TestRaBitQExNonL2Centroid(t *testing.T) {
+	const (
+		dim = 64
+		n   = 35 // non-multiple of 16
+	)
+	rng := rand.New(rand.NewSource(808))
+	centroid := make([]float32, dim)
+	for i := range dim {
+		centroid[i] = 10.0 // far from origin so missing dotXC+dotCQ breaks rankings completely
+	}
+	vecs := make([]float32, n*dim)
+	for i := range n {
+		for d := range dim {
+			vecs[i*dim+d] = centroid[d] + float32(rng.NormFloat64())
+		}
+	}
+	qv := make([]float32, dim)
+	copy(qv, vecs[:dim])
+
+	ids := make([]uint32, n+1)
+	bitset := make([]uint64, (n+1+63)/64)
+	for i := range ids {
+		ids[i] = uint32(i)
+		bitset[i>>6] |= uint64(1) << uint(i&63)
+	}
+
+	for _, bitsPerDim := range []int{2, 4} {
+		for _, metric := range []Metric{MetricCosine, MetricInnerProduct} {
+			store, err := NewRaBitQExStore(dim, bitsPerDim, metric, 77, centroid)
+			if err != nil {
+				t.Fatalf("b=%d m=%v: %v", bitsPerDim, metric, err)
+			}
+			store.Reserve(n + 1)
+			var sc RaBitQExScratch
+			for i := range n {
+				if _, err := store.Add(vecs[i*dim:(i+1)*dim], &sc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Exact centroid vector hits the zero-residual early-return path.
+			cID, err := store.Add(centroid, &sc)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var q RaBitQExQuery
+			if err := store.PrepareQueryInto(&q, qv); err != nil {
+				t.Fatal(err)
+			}
+			batch := store.BatchDistancesInto(nil, &q)
+			subBatch := store.BatchDistancesSubsetInto(nil, &q, ids)
+			bsBatch := store.BatchDistancesBitsetInto(nil, &q, bitset)
+			topIDs, topD := store.TopKInto(&q, 5, nil, nil)
+			subTopIDs, subTopD := store.TopKSubsetInto(&q, ids, 5, nil, nil)
+			bsTopIDs, bsTopD := store.TopKBitsetInto(&q, bitset, 5, nil, nil)
+
+			for i := range batch {
+				if math.Float32bits(batch[i]) != math.Float32bits(subBatch[i]) || math.Float32bits(batch[i]) != math.Float32bits(bsBatch[i]) {
+					t.Fatalf("b=%d m=%v id=%d mismatch: batch=%g sub=%g bs=%g", bitsPerDim, metric, i, batch[i], subBatch[i], bsBatch[i])
+				}
+			}
+			if !slices.Equal(topIDs, subTopIDs) || !slices.Equal(topIDs, bsTopIDs) || !slices.Equal(topD, subTopD) || !slices.Equal(topD, bsTopD) {
+				t.Fatalf("b=%d m=%v topK mismatch", bitsPerDim, metric)
+			}
+			if len(topIDs) != 5 {
+				t.Fatalf("b=%d m=%v: len(topIDs)=%d, want 5", bitsPerDim, metric, len(topIDs))
+			}
+			if metric == MetricCosine && topIDs[0] != 0 {
+				t.Fatalf("b=%d m=%v: topIDs=%v topD=%v, want topIDs[0]=0", bitsPerDim, metric, topIDs, topD)
+			}
+
+			var qNormSq float64
+			for d := range dim {
+				qNormSq += float64(qv[d]) * float64(qv[d])
+			}
+			for i := range n {
+				var dot, xNormSq float64
+				for d := range dim {
+					xd := float64(vecs[i*dim+d])
+					dot += xd * float64(qv[d])
+					xNormSq += xd * xd
+				}
+				var want, tol float64
+				if metric == MetricCosine {
+					want = 1.0 - dot/(math.Sqrt(xNormSq)*math.Sqrt(qNormSq))
+					tol = 0.05
+				} else {
+					want = -dot
+					tol = math.Max(1.0, math.Abs(want)*0.05)
+				}
+				if diff := math.Abs(float64(batch[i]) - want); diff > tol {
+					t.Fatalf("b=%d m=%v id=%d dist=%g want=%g (diff=%g tol=%g)", bitsPerDim, metric, i, batch[i], want, diff, tol)
+				}
+			}
+
+			var exactDot, cNormSq float64
+			for d := range dim {
+				exactDot += float64(centroid[d]) * float64(qv[d])
+				cNormSq += float64(centroid[d]) * float64(centroid[d])
+			}
+			var wantC float64
+			if metric == MetricCosine {
+				wantC = 1.0 - exactDot/(math.Sqrt(cNormSq)*math.Sqrt(qNormSq))
+			} else {
+				wantC = -exactDot
+			}
+			if diff := math.Abs(float64(batch[cID]) - wantC); diff > 1e-2 {
+				t.Fatalf("b=%d m=%v centroid dist=%g want=%g (diff=%g)", bitsPerDim, metric, batch[cID], wantC, diff)
+			}
+
+			raw := store.MarshalAppend(nil)
+			if raw[7]&rabitqExFlagHasDotXC == 0 {
+				t.Fatalf("b=%d m=%v: expected rabitqExFlagHasDotXC to be set", bitsPerDim, metric)
+			}
+			dec, err := UnmarshalRaBitQEx(raw)
+			if err != nil {
+				t.Fatalf("b=%d m=%v UnmarshalRaBitQEx: %v", bitsPerDim, metric, err)
+			}
+			var q2 RaBitQExQuery
+			if err := dec.PrepareQueryInto(&q2, qv); err != nil {
+				t.Fatal(err)
+			}
+			batch2 := dec.BatchDistancesInto(nil, &q2)
+			for i := range batch {
+				if math.Float32bits(batch[i]) != math.Float32bits(batch2[i]) {
+					t.Fatalf("b=%d m=%v id=%d round-trip mismatch: %g vs %g", bitsPerDim, metric, i, batch[i], batch2[i])
+				}
+			}
+
+			badMetric := slices.Clone(raw)
+			badMetric[5] = byte(MetricL2)
+			if _, err := UnmarshalRaBitQEx(badMetric); err == nil {
+				t.Fatalf("b=%d m=%v: expected error when hasDotXC set with MetricL2", bitsPerDim, metric)
+			}
+			badFlag := slices.Clone(raw)
+			badFlag[7] = rabitqExFlagHasDotXC
+			if _, err := UnmarshalRaBitQEx(badFlag); err == nil {
+				t.Fatalf("b=%d m=%v: expected error when hasDotXC set without hasCentroid", bitsPerDim, metric)
+			}
+		}
+	}
+}
+
 func FuzzRaBitQEx(f *testing.F) {
 	f.Add([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18})
 	f.Add([]byte{129, 0xff, 0xaa, 0x55, 0x00, 0x13, 0x37, 0xde, 0xad, 0xbe, 0xef})

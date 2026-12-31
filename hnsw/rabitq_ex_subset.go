@@ -5,7 +5,7 @@ import (
 	"math/bits"
 )
 
-func rabitqExDistFromScore(metric Metric, meta []float32, id int, rawScore uint32, lutDelta, lutBias, qNormSq, qRawNorm float32) float32 {
+func rabitqExDistFromScore(metric Metric, meta []float32, id int, rawScore uint32, lutDelta, lutBias, qNormSq, qRawNorm float32, dotXC []float32, qDotCQ float32) float32 {
 	mOff := id * rabitqExMetaFloats
 	estDot := meta[mOff] * (lutDelta*float32(rawScore) + lutBias)
 	switch metric {
@@ -16,12 +16,18 @@ func rabitqExDistFromScore(metric Metric, meta []float32, id int, rawScore uint3
 		}
 		return d2
 	case MetricCosine:
+		if dotXC != nil {
+			estDot += dotXC[id] + qDotCQ
+		}
 		denom := meta[mOff+2] * qRawNorm
 		if denom <= 0 {
 			return 1
 		}
 		return 1.0 - estDot/denom
 	default:
+		if dotXC != nil {
+			estDot += dotXC[id] + qDotCQ
+		}
 		return -estDot
 	}
 }
@@ -77,6 +83,8 @@ func (s *RaBitQExStore) BatchDistancesSubsetInto(dst []float32, q *RaBitQExQuery
 	lutBias := q.lutBias
 	qNormSq := q.normSq
 	qRawNorm := q.rawNorm
+	qDotCQ := q.dotCQ
+	dotXC := s.dotXC
 	meta := s.meta
 	blocks := s.blocks
 	out := &q.scanOut
@@ -101,7 +109,7 @@ func (s *RaBitQExStore) BatchDistancesSubsetInto(dst []float32, q *RaBitQExQuery
 				break
 			}
 			lane := cur & 15
-			dst[i] = rabitqExDistFromScore(metric, meta, int(cur), out[lane], lutDelta, lutBias, qNormSq, qRawNorm)
+			dst[i] = rabitqExDistFromScore(metric, meta, int(cur), out[lane], lutDelta, lutBias, qNormSq, qRawNorm, dotXC, qDotCQ)
 			i++
 		}
 	}
@@ -140,6 +148,8 @@ func (s *RaBitQExStore) TopKSubsetInto(q *RaBitQExQuery, ids []uint32, k int, ds
 	lutBias := q.lutBias
 	qNormSq := q.normSq
 	qRawNorm := q.rawNorm
+	qDotCQ := q.dotCQ
+	dotXC := s.dotXC
 	meta := s.meta
 	blocks := s.blocks
 	out := &q.scanOut
@@ -169,7 +179,7 @@ func (s *RaBitQExStore) TopKSubsetInto(q *RaBitQExQuery, ids []uint32, k int, ds
 			lane := bits.TrailingZeros16(mask)
 			mask &= mask - 1
 			vecID := baseID + lane
-			d := rabitqExDistFromScore(metric, meta, vecID, out[lane], lutDelta, lutBias, qNormSq, qRawNorm)
+			d := rabitqExDistFromScore(metric, meta, vecID, out[lane], lutDelta, lutBias, qNormSq, qRawNorm, dotXC, qDotCQ)
 			dstIDs, dstDists = rabitqExTopKInsert(k, vecID, d, &worst, dstIDs, dstDists)
 		}
 	}
@@ -197,6 +207,8 @@ func (s *RaBitQExStore) BatchDistancesBitsetInto(dst []float32, q *RaBitQExQuery
 	lutBias := q.lutBias
 	qNormSq := q.normSq
 	qRawNorm := q.rawNorm
+	qDotCQ := q.dotCQ
+	dotXC := s.dotXC
 	meta := s.meta
 	blocks := s.blocks
 	out := &q.scanOut
@@ -232,7 +244,7 @@ func (s *RaBitQExStore) BatchDistancesBitsetInto(dst []float32, q *RaBitQExQuery
 				lane := bits.TrailingZeros16(mask)
 				mask &= mask - 1
 				vecID := baseID + lane
-				dst[vecID] = rabitqExDistFromScore(metric, meta, vecID, out[lane], lutDelta, lutBias, qNormSq, qRawNorm)
+				dst[vecID] = rabitqExDistFromScore(metric, meta, vecID, out[lane], lutDelta, lutBias, qNormSq, qRawNorm, dotXC, qDotCQ)
 			}
 		}
 	}
@@ -268,6 +280,8 @@ func (s *RaBitQExStore) TopKBitsetInto(q *RaBitQExQuery, bitset []uint64, k int,
 	lutBias := q.lutBias
 	qNormSq := q.normSq
 	qRawNorm := q.rawNorm
+	qDotCQ := q.dotCQ
+	dotXC := s.dotXC
 	meta := s.meta
 	blocks := s.blocks
 	out := &q.scanOut
@@ -304,7 +318,7 @@ func (s *RaBitQExStore) TopKBitsetInto(q *RaBitQExQuery, bitset []uint64, k int,
 				lane := bits.TrailingZeros16(mask)
 				mask &= mask - 1
 				vecID := baseID + lane
-				d := rabitqExDistFromScore(metric, meta, vecID, out[lane], lutDelta, lutBias, qNormSq, qRawNorm)
+				d := rabitqExDistFromScore(metric, meta, vecID, out[lane], lutDelta, lutBias, qNormSq, qRawNorm, dotXC, qDotCQ)
 				dstIDs, dstDists = rabitqExTopKInsert(k, vecID, d, &worst, dstIDs, dstDists)
 			}
 		}

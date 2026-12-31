@@ -45,7 +45,8 @@ func TestPoolReuseNilAndDrop(t *testing.T) {
 	if len(v2.refs) != 0 {
 		t.Fatalf("refs len = %d, want 0", len(v2.refs))
 	}
-	if bufpoison.Enabled {
+	// sync.Pool may drop items under GC or -race; check poison bytes only when reused.
+	if bufpoison.Enabled && v2 == v {
 		raw := v2.data[:cap(v2.data)]
 		for i, b := range raw {
 			if b != bufpoison.Pattern {
@@ -149,6 +150,22 @@ func TestBytePoolMinMaxAndDrop(t *testing.T) {
 	bc := clamped.Get(0)
 	if cap(*bc) != 64 {
 		t.Fatalf("clamped cap = %d, want 64", cap(*bc))
+	}
+}
+
+func TestBytePoolUnboundedMaxCap(t *testing.T) {
+	for _, maxCap := range []int{0, -1} {
+		bp := NewBytePool(128, maxCap)
+		b := bp.Get(64)
+		*b = append(*b, "retain"...)
+		bp.Put(b)
+		if *b == nil || cap(*b) < 128 {
+			t.Fatalf("maxCap=%d: buffer was dropped on Put (buf=%v cap=%d)", maxCap, *b, cap(*b))
+		}
+		b2 := bp.Get(64)
+		if len(*b2) != 0 || cap(*b2) < 128 {
+			t.Fatalf("maxCap=%d: Get returned len=%d cap=%d, want len=0 cap>=128", maxCap, len(*b2), cap(*b2))
+		}
 	}
 }
 

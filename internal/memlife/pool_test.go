@@ -45,7 +45,8 @@ func TestPoolReuseNilAndDrop(t *testing.T) {
 	if len(v2.refs) != 0 {
 		t.Fatalf("refs len = %d, want 0", len(v2.refs))
 	}
-	if bufpoison.Enabled {
+	// sync.Pool may drop items under GC or -race; check poison bytes only when reused.
+	if bufpoison.Enabled && v2 == v {
 		raw := v2.data[:cap(v2.data)]
 		for i, b := range raw {
 			if b != bufpoison.Pattern {
